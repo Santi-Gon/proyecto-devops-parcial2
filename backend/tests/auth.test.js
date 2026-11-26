@@ -97,7 +97,7 @@ describe('GET /api/auth/me', () => {
 describe('POST /api/auth/logout', () => {
   it('returns 401 without a session', async () => {
     const res = await request(app).post('/api/auth/logout');
-    expectStatus(res, 200);
+    expectStatus(res, 401);
   });
 
   it('destroys the session so subsequent /me calls return 401', async () => {
