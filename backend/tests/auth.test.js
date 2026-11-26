@@ -100,6 +100,7 @@ describe('POST /api/auth/logout', () => {
     expectStatus(res, 401);
   });
 
+  
   it('destroys the session so subsequent /me calls return 401', async () => {
     const agent = request.agent(app);
     const login = await agent
