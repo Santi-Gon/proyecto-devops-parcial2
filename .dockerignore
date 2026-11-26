@@ -1,0 +1,40 @@
+# VCS
+.git
+.gitignore
+
+# Node
+**/node_modules
+**/npm-debug.log*
+**/coverage
+
+# Build output (rebuilt fresh inside the image)
+**/dist
+frontend/dist
+frontend/.vite
+
+# Env / secrets (never bake into the image)
+**/.env
+**/.env.*
+*.pem
+*.key
+*.p12
+
+# Runtime data
+**/data
+backend/data
+
+# Logs
+*.log
+*.err
+
+# Tests / E2E (not needed in the runtime image)
+e2e
+backend/tests
+**/test-results
+**/playwright-report
+**/.auth
+
+# Tooling / docs
+.github
+opencode.json
+README.md

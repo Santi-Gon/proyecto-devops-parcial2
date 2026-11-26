@@ -1,0 +1,169 @@
+name: CI/CD
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+env:
+  IMAGE_NAME: ${{ secrets.DOCKERHUB_USERNAME }}/devops-evaluacion
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    name: Test (Jest + Playwright)
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Node 20
+        uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+
+      - name: Print Test Roadmap
+        run: |
+          echo "=================================================="
+          echo " TEST ROADMAP"
+          echo "=================================================="
+          echo " 1. Backend unit/integration tests - Jest + Supertest (71 tests)"
+          echo "    - health, auth, authorization, password policy, users CRUD"
+          echo " 2. Backend soft-delete (baja logica) verification"
+          echo " 3. E2E - Playwright (workers=2)"
+          echo "    - auth.setup, login, logout, users CRUD"
+          echo "=================================================="
+
+      - name: Install backend deps
+        working-directory: backend
+        run: npm ci
+
+      - name: Install frontend deps (Vite dev server for E2E)
+        working-directory: frontend
+        run: npm ci
+
+      - name: Install e2e deps
+        working-directory: e2e
+        run: npm ci
+
+      - name: Run backend Jest tests
+        working-directory: backend
+        run: npm test -- --ci --json --outputFile=jest-report.json
+
+      - name: Install Playwright browsers
+        working-directory: e2e
+        run: npx playwright install --with-deps chromium
+
+      - name: Run Playwright E2E tests
+        working-directory: e2e
+        env:
+          PLAYWRIGHT_JSON_OUTPUT_NAME: playwright-report.json
+        run: npx playwright test --workers=2 --reporter=json
+
+      - name: Report test result to OpenObserve
+        if: always()
+        env:
+          OPENOBSERVE_URL: ${{ secrets.OPENOBSERVE_URL }}
+          OPENOBSERVE_AUTH: ${{ secrets.OPENOBSERVE_AUTH }}
+          EVENT_TYPE: test_result
+          STATUS: ${{ job.status }}
+          COMMIT: ${{ github.sha }}
+          BRANCH: ${{ github.ref_name }}
+          ACTOR: ${{ github.actor }}
+        run: |
+          SUMMARY="$(node -e '
+            const fs = require("fs");
+            const load = (p) => { try { return JSON.parse(fs.readFileSync(p, "utf8")); } catch (_) { return null; } };
+            const j = load("backend/jest-report.json");
+            const p = load("e2e/playwright-report.json");
+            const jestSum = j ? "jest " + j.numPassedTests + "/" + j.numTotalTests + " passed, " + j.numFailedTests + " failed" : "jest n/a";
+            const pwSum = p && p.stats ? "playwright " + p.stats.expected + " passed, " + p.stats.unexpected + " failed" : "playwright n/a";
+            process.stdout.write(jestSum + "; " + pwSum);
+          ')"
+          export SUMMARY
+          bash .github/scripts/report-openobserve.sh
+
+  build-and-push:
+    name: Build & Push Docker image
+    needs: test
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: Login to Docker Hub
+        uses: docker/login-action@v3
+        with:
+          username: ${{ secrets.DOCKERHUB_USERNAME }}
+          password: ${{ secrets.DOCKERHUB_TOKEN }}
+
+      - name: Build and push
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: ./Dockerfile
+          push: true
+          tags: |
+            ${{ env.IMAGE_NAME }}:latest
+            ${{ env.IMAGE_NAME }}:${{ github.sha }}
+
+  deploy:
+    name: Deploy to EC2
+    needs: build-and-push
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Deploy over SSH
+        uses: appleboy/ssh-action@v1.2.0
+        with:
+          host: ${{ secrets.EC2_HOST }}
+          username: ${{ secrets.EC2_USER }}
+          key: ${{ secrets.EC2_SSH_KEY }}
+          script: |
+            set -e
+            cd "$HOME/devops-evaluacion"
+            echo "${{ secrets.DOCKERHUB_TOKEN }}" | docker login -u "${{ secrets.DOCKERHUB_USERNAME }}" --password-stdin
+            docker compose pull
+            docker compose up -d --remove-orphans
+            docker compose ps
+            if [ -f .env ]; then set -a; . ./.env; set +a; fi
+            PORT="${PORT:-3000}"
+            echo "Verifying /health on port ${PORT} ..."
+            for i in $(seq 1 30); do
+              if curl -fsS "http://localhost:${PORT}/health"; then
+                echo ""
+                echo "Deploy OK: /health returned 200"
+                exit 0
+              fi
+              echo "Waiting for /health (${i}/30)..."
+              sleep 2
+            done
+            echo "Deploy FAILED: /health did not become healthy"
+            exit 1
+
+      - name: Report deploy result to OpenObserve
+        if: always()
+        env:
+          OPENOBSERVE_URL: ${{ secrets.OPENOBSERVE_URL }}
+          OPENOBSERVE_AUTH: ${{ secrets.OPENOBSERVE_AUTH }}
+          EVENT_TYPE: deploy_result
+          STATUS: ${{ job.status }}
+          COMMIT: ${{ github.sha }}
+          BRANCH: ${{ github.ref_name }}
+          ACTOR: ${{ github.actor }}
+        run: |
+          export SUMMARY="deploy to EC2 (docker compose up -d, mem_limit=256m)"
+          bash .github/scripts/report-openobserve.sh

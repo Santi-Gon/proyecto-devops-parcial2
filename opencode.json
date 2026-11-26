@@ -1,0 +1,44 @@
+{
+  "$schema": "https://opencode.ai/config.json",
+  "instructions": [
+    "AGENTS.md"
+  ],
+  "agent": {
+    "architect": {
+      "description": "Designs architecture, schemas, test roadmap, and plans without editing files or running bash.",
+      "model": "opencode-go/gpt-6-luna",
+      "tools": {
+        "write": false,
+        "edit": false,
+        "bash": false
+      }
+    },
+    "coder": {
+      "description": "Sole agent writing backend (Node/Express/SQLite), Liquid Glass React UI, and slim Dockerfiles.",
+      "model": "opencode-go/kimi-k2.7-code",
+      "tools": {
+        "write": true,
+        "edit": true,
+        "bash": true
+      }
+    },
+    "qa": {
+      "description": "Builds and runs Jest/Supertest and Playwright parallel worker tests and validates CI/CD gates.",
+      "model": "opencode-go/qwen4-max",
+      "tools": {
+        "write": true,
+        "edit": true,
+        "bash": true
+      }
+    },
+    "devops-obs": {
+      "description": "Handles GitHub Actions test roadmap, EC2 Docker deploy with memory limits, nohup monitor, and OpenObserve.",
+      "model": "opencode-go/deepseek-v4-pro",
+      "tools": {
+        "write": true,
+        "edit": true,
+        "bash": true
+      }
+    }
+  }
+}
