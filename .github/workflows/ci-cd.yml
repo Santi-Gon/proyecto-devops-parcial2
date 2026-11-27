@@ -116,6 +116,20 @@ jobs:
             ${{ env.IMAGE_NAME }}:latest
             ${{ env.IMAGE_NAME }}:${{ github.sha }}
 
+      - name: Report build/push result to OpenObserve
+        if: always()
+        env:
+          OPENOBSERVE_URL: ${{ secrets.OPENOBSERVE_URL }}
+          OPENOBSERVE_AUTH: ${{ secrets.OPENOBSERVE_AUTH }}
+          EVENT_TYPE: build_result
+          STATUS: ${{ job.status }}
+          COMMIT: ${{ github.sha }}
+          BRANCH: ${{ github.ref_name }}
+          ACTOR: ${{ github.actor }}
+        run: |
+          export SUMMARY="docker build & push ${IMAGE_NAME}:${COMMIT}"
+          bash .github/scripts/report-openobserve.sh
+
   deploy:
     name: Deploy to EC2
     needs: build-and-push

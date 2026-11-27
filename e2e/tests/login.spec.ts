@@ -1,8 +1,11 @@
-import { test, expect } from '@playwright/test';
+import { type Page } from '@playwright/test';
+import { test, expect } from '../fixtures/test';
 
 test.use({ storageState: { cookies: [], origins: [] } });
 
-const passwordInput = (page: import('@playwright/test').Page) => page.locator('form input').nth(1);
+function passwordInput(page: Page) {
+  return page.locator('form input').nth(1);
+}
 
 test.describe('login page UX', () => {
   test.beforeEach(async ({ page }) => {
@@ -45,18 +48,33 @@ test.describe('login page UX', () => {
     await expect(rule('One number')).toHaveClass(/text-emerald-700/);
   });
 
-  test('shows live email validation feedback and disables submit until valid', async ({ page }) => {
+  test('live email validation feedback appears for invalid email', async ({ page }) => {
     const email = page.getByPlaceholder('admin@uteq.edu.mx');
-    const submit = page.getByRole('button', { name: 'Sign in' });
-
     await email.fill('not-an-email');
     await expect(page.getByText('Please enter a valid email.')).toBeVisible();
-    await expect(submit).toBeDisabled();
-
-    await email.fill('admin@uteq.edu.mx');
-    await passwordInput(page).fill('Abcdef12');
+    await email.fill('valid@example.com');
     await expect(page.getByText('Please enter a valid email.')).toBeHidden();
+  });
+
+  test('submit is disabled until email and password are valid', async ({ page }) => {
+    const email = page.getByPlaceholder('admin@uteq.edu.mx');
+    const submit = page.getByRole('button', { name: 'Sign in' });
+    await expect(submit).toBeDisabled();
+    await email.fill('admin@uteq.edu.mx');
+    await expect(submit).toBeDisabled();
+    await passwordInput(page).fill('Abcdef12');
     await expect(submit).toBeEnabled();
+  });
+
+  test('empty password keeps submit disabled', async ({ page }) => {
+    await page.getByPlaceholder('admin@uteq.edu.mx').fill('admin@uteq.edu.mx');
+    await expect(page.getByRole('button', { name: 'Sign in' })).toBeDisabled();
+  });
+
+  test('invalid email format keeps submit disabled', async ({ page }) => {
+    await page.getByPlaceholder('admin@uteq.edu.mx').fill('bad-email');
+    await passwordInput(page).fill('Abcdef12');
+    await expect(page.getByRole('button', { name: 'Sign in' })).toBeDisabled();
   });
 
   test('login failure shows the backend error and stays on the login page', async ({ page }) => {
@@ -69,13 +87,29 @@ test.describe('login page UX', () => {
     await expect(page.getByRole('button', { name: 'Sign in' })).toBeEnabled();
   });
 
-  test('login success lands on the users page', async ({ page }) => {
-    await page.getByPlaceholder('admin@uteq.edu.mx').fill('admin@uteq.edu.mx');
-    await passwordInput(page).fill('Admin1234');
+  test('login success lands on the users page', async ({ page, workerEnv }) => {
+    await page.getByPlaceholder('admin@uteq.edu.mx').fill(workerEnv.adminEmail);
+    await passwordInput(page).fill(workerEnv.adminPassword);
     await page.getByRole('button', { name: 'Sign in' }).click();
 
     await expect(page.getByRole('heading', { name: 'Users' })).toBeVisible();
     await expect(page.getByText('Signed in as Administrator')).toBeVisible();
     await expect(page).toHaveURL(/\/$/);
+  });
+
+  test('submit shows loading spinner while authenticating', async ({ page, workerEnv }) => {
+    await page.getByPlaceholder('admin@uteq.edu.mx').fill(workerEnv.adminEmail);
+    await passwordInput(page).fill(workerEnv.adminPassword);
+    await page.getByRole('button', { name: 'Sign in' }).click();
+    await expect(page.locator('button .animate-spin')).toBeVisible();
+    await expect(page.getByRole('heading', { name: 'Users' })).toBeVisible();
+  });
+
+  test('password visibility preserves value after toggling twice', async ({ page }) => {
+    const input = passwordInput(page);
+    await input.fill('MyP4ssw0rd');
+    await page.getByRole('button', { name: 'Show password' }).click();
+    await page.getByRole('button', { name: 'Hide password' }).click();
+    await expect(input).toHaveValue('MyP4ssw0rd');
   });
 });

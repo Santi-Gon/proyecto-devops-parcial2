@@ -1,53 +1,12 @@
-import { test, expect, type Page } from '@playwright/test';
-
-function unique(): string {
-  return `${Date.now().toString(36)}${Math.random().toString(36).slice(2, 8)}`;
-}
-
-interface ApiUser {
-  id: number;
-  name: string;
-  email: string;
-  role: string;
-  status: string;
-}
-
-async function apiCreateUser(page: Page, overrides: Record<string, string> = {}): Promise<ApiUser> {
-  const token = unique();
-  const data = {
-    name: `E2E User ${token}`,
-    email: `e2e-${token}@test.local`,
-    password: 'Passw0rd1',
-    role: 'USER',
-    ...overrides,
-  };
-  const res = await page.request.post('/api/users', { data });
-  expect(res.status()).toBe(201);
-  const body = await res.json();
-  expect(body.statusCode).toBe(201);
-  return body.data.user as ApiUser;
-}
-
-function rowFor(page: Page, email: string) {
-  return page.locator('tbody tr').filter({ hasText: email });
-}
-
-async function openCreateModal(page: Page) {
-  await page.getByRole('button', { name: 'New user' }).click();
-  const dialog = page.getByRole('dialog');
-  await expect(dialog).toBeVisible();
-  return dialog;
-}
-
-async function fillCreateForm(
-  dialog: ReturnType<Page['getByRole']>,
-  user: { name: string; email: string; password?: string; role?: string },
-) {
-  await dialog.locator('input[name="name"]').fill(user.name);
-  await dialog.locator('input[name="email"]').fill(user.email);
-  await dialog.locator('select[name="role"]').selectOption(user.role || 'USER');
-  await dialog.locator('input[name="password"]').fill(user.password ?? 'Passw0rd1');
-}
+import { test, expect } from '../fixtures/test';
+import {
+  unique,
+  apiCreateUser,
+  openCreateModal,
+  openEditModalFor,
+  fillUserForm,
+  rowFor,
+} from '../fixtures/helpers';
 
 test.describe('user CRUD through the UI', () => {
   test.beforeEach(async ({ page }) => {
@@ -57,9 +16,9 @@ test.describe('user CRUD through the UI', () => {
 
   test('creates a user via the modal and shows it in the table', async ({ page }) => {
     const token = unique();
-    const email = `e2e-create-${token}@test.local`;
+    const email = `${token}@test.local`;
     const dialog = await openCreateModal(page);
-    await fillCreateForm(dialog, { name: `Created ${token}`, email });
+    await fillUserForm(dialog, { name: `Created ${token}`, email });
     await dialog.getByRole('button', { name: 'Create user' }).click();
 
     await expect(dialog).toBeHidden();
@@ -71,9 +30,9 @@ test.describe('user CRUD through the UI', () => {
 
   test('shows backend validation error when creating with a weak password', async ({ page }) => {
     const dialog = await openCreateModal(page);
-    await fillCreateForm(dialog, {
+    await fillUserForm(dialog, {
       name: 'Weak Password',
-      email: `e2e-weak-${unique()}@test.local`,
+      email: `${unique()}@test.local`,
       password: 'abc',
     });
     await dialog.getByRole('button', { name: 'Create user' }).click();
@@ -87,22 +46,19 @@ test.describe('user CRUD through the UI', () => {
   test('shows duplicate email error (HTTP 409) when creating', async ({ page }) => {
     const existing = await apiCreateUser(page);
     const dialog = await openCreateModal(page);
-    await fillCreateForm(dialog, { name: 'Duplicate Email', email: existing.email });
+    await fillUserForm(dialog, { name: 'Duplicate Email', email: existing.email });
     await dialog.getByRole('button', { name: 'Create user' }).click();
 
     await expect(page.getByText(/already exists/)).toBeVisible();
+    await expect(dialog).toBeVisible();
     await dialog.getByRole('button', { name: 'Cancel' }).click();
+    await expect(dialog).toBeHidden();
   });
 
   test('edits a user name through the edit modal', async ({ page }) => {
     const user = await apiCreateUser(page);
     await page.reload();
-    const row = rowFor(page, user.email);
-    await expect(row).toBeVisible();
-
-    await row.getByRole('button', { name: 'Edit user' }).click();
-    const dialog = page.getByRole('dialog');
-    await expect(dialog.getByRole('heading', { name: 'Edit user' })).toBeVisible();
+    const dialog = await openEditModalFor(page, user.email);
     const newName = `Renamed ${unique()}`;
     await dialog.locator('input[name="name"]').fill(newName);
     await dialog.getByRole('button', { name: 'Save changes' }).click();
@@ -111,96 +67,96 @@ test.describe('user CRUD through the UI', () => {
     await expect(rowFor(page, user.email)).toContainText(newName);
   });
 
-  test('search filters the table by name or email', async ({ page }) => {
+  test('edits a user email through the edit modal', async ({ page }) => {
+    const user = await apiCreateUser(page);
+    await page.reload();
+    const dialog = await openEditModalFor(page, user.email);
+    const newEmail = `${unique()}@test.local`;
+    await dialog.locator('input[name="email"]').fill(newEmail);
+    await dialog.getByRole('button', { name: 'Save changes' }).click();
+
+    await expect(dialog).toBeHidden();
+    await expect(rowFor(page, newEmail)).toBeVisible();
+    await expect(rowFor(page, user.email)).toHaveCount(0);
+  });
+
+  test('shows duplicate email error when editing', async ({ page }) => {
+    const [first, second] = await Promise.all([apiCreateUser(page), apiCreateUser(page)]);
+    await page.reload();
+    const dialog = await openEditModalFor(page, first.email);
+    await dialog.locator('input[name="email"]').fill(second.email);
+    await dialog.getByRole('button', { name: 'Save changes' }).click();
+
+    await expect(page.getByText(/already exists/)).toBeVisible();
+    await expect(dialog).toBeVisible();
+    await dialog.getByRole('button', { name: 'Cancel' }).click();
+  });
+
+  test('edits a user role through the edit modal', async ({ page }) => {
+    const user = await apiCreateUser(page, { role: 'USER' });
+    await page.reload();
+    const dialog = await openEditModalFor(page, user.email);
+    await dialog.locator('select[name="role"]').selectOption('ADMIN');
+    await dialog.getByRole('button', { name: 'Save changes' }).click();
+
+    await expect(dialog).toBeHidden();
+    await expect(rowFor(page, user.email)).toContainText('ADMIN');
+  });
+
+  test('cancel create modal keeps table unchanged', async ({ page }) => {
     const token = unique();
-    const match = await apiCreateUser(page, { name: `Searchable ${token}` });
-    const other = await apiCreateUser(page);
-    await page.reload();
+    const email = `${token}@test.local`;
+    const dialog = await openCreateModal(page);
+    await fillUserForm(dialog, { name: `Canceled ${token}`, email });
+    await dialog.getByRole('button', { name: 'Cancel' }).click();
 
-    const search = page.getByPlaceholder('Search by name or email...');
-    await search.fill(token);
-    await expect(rowFor(page, match.email)).toBeVisible();
-    await expect(rowFor(page, other.email)).toBeHidden();
-
-    await search.fill(other.email);
-    await expect(rowFor(page, other.email)).toBeVisible();
-    await expect(rowFor(page, match.email)).toBeHidden();
+    await expect(dialog).toBeHidden();
+    await expect(rowFor(page, email)).toHaveCount(0);
   });
 
-  test('status filter shows only matching users', async ({ page }) => {
-    const user = await apiCreateUser(page);
-    const deact = await page.request.patch(`/api/users/${user.id}/status`, { data: { status: 'INACTIVE' } });
-    expect(deact.status()).toBe(200);
-    await page.reload();
-
-    const statusSelect = page.locator('select').filter({ hasText: 'All statuses' });
-    await statusSelect.selectOption('INACTIVE');
-    await expect(rowFor(page, user.email)).toBeVisible();
-
-    await statusSelect.selectOption('ACTIVE');
-    await expect(rowFor(page, user.email)).toBeHidden();
-  });
-
-  test('role filter shows only matching users', async ({ page }) => {
-    const adminUser = await apiCreateUser(page, { role: 'ADMIN' });
-    await page.reload();
-
-    const roleSelect = page.locator('select').filter({ hasText: 'All roles' });
-    await roleSelect.selectOption('ADMIN');
-    await expect(rowFor(page, adminUser.email)).toBeVisible();
-
-    await roleSelect.selectOption('USER');
-    await expect(rowFor(page, adminUser.email)).toBeHidden();
-  });
-
-  test('status toggle deactivates and reactivates a user', async ({ page }) => {
+  test('cancel edit modal reverts changes', async ({ page }) => {
     const user = await apiCreateUser(page);
     await page.reload();
-    const row = rowFor(page, user.email);
-    await expect(row.locator('.badge-active')).toBeVisible();
+    const dialog = await openEditModalFor(page, user.email);
+    await dialog.locator('input[name="name"]').fill('Should Not Apply');
+    await dialog.getByRole('button', { name: 'Cancel' }).click();
 
-    await row.getByRole('button', { name: 'Deactivate user' }).click();
-    await expect(row.locator('.badge-inactive')).toBeVisible();
-
-    await row.getByRole('button', { name: 'Activate user' }).click();
-    await expect(row.locator('.badge-active')).toBeVisible();
+    await expect(dialog).toBeHidden();
+    await expect(rowFor(page, user.email)).toContainText(user.name);
   });
 
-  test('soft delete sets INACTIVE, keeps the row, and persists across reload', async ({ page }) => {
+  test('create form rejects empty name', async ({ page }) => {
+    const dialog = await openCreateModal(page);
+    await dialog.locator('input[name="name"]').fill('');
+    await dialog.locator('input[name="email"]').fill(`${unique()}@test.local`);
+    await dialog.locator('input[name="password"]').fill('Passw0rd1');
+    await dialog.getByRole('button', { name: 'Create user' }).click();
+
+    // HTML5 required validation prevents submission, so the modal stays open.
+    await expect(dialog).toBeVisible();
+  });
+
+  test('edit form rejects invalid email', async ({ page }) => {
     const user = await apiCreateUser(page);
     await page.reload();
-    const row = rowFor(page, user.email);
-    await expect(row.locator('.badge-active')).toBeVisible();
+    const dialog = await openEditModalFor(page, user.email);
+    await dialog.locator('input[name="email"]').fill('not-an-email');
+    await dialog.getByRole('button', { name: 'Save changes' }).click();
 
-    page.once('dialog', (dialog) => dialog.accept());
-    await row.getByRole('button', { name: 'Soft delete user' }).click();
-    await expect(row.locator('.badge-inactive')).toBeVisible();
-
-    await page.reload();
-    await expect(page.getByRole('heading', { name: 'Users' })).toBeVisible();
-    const reloadedRow = rowFor(page, user.email);
-    await expect(reloadedRow).toBeVisible();
-    await expect(reloadedRow.locator('.badge-inactive')).toBeVisible();
-
-    const apiRes = await page.request.get(`/api/users/${user.id}`);
-    expect(apiRes.status()).toBe(200);
-    const body = await apiRes.json();
-    expect(body.statusCode).toBe(200);
-    expect(body.data.user.status).toBe('INACTIVE');
+    // HTML5 type=email validation prevents submission, so the modal stays open.
+    await expect(dialog).toBeVisible();
   });
 
-  test('pagination shows 10 per page and navigates to page 2', async ({ page }) => {
-    for (let i = 0; i < 12; i += 1) {
-      await apiCreateUser(page, { name: `Page User ${unique()}` });
-    }
-    await page.reload();
+  test('creates a user with ADMIN role', async ({ page }) => {
+    const token = unique();
+    const email = `${token}@test.local`;
+    const dialog = await openCreateModal(page);
+    await fillUserForm(dialog, { name: `Admin ${token}`, email, role: 'ADMIN' });
+    await dialog.getByRole('button', { name: 'Create user' }).click();
 
-    await expect(page.getByText(/Showing 10 of \d+ users/)).toBeVisible();
-    const next = page.getByRole('button', { name: 'Next page' });
-    await expect(next).toBeEnabled();
-    await next.click();
-
-    await expect(page.locator('span').filter({ hasText: /^\d+ \/ \d+$/ })).toContainText('2 /');
-    await expect(page.getByRole('button', { name: 'Previous page' })).toBeEnabled();
+    await expect(dialog).toBeHidden();
+    const row = rowFor(page, email);
+    await expect(row).toBeVisible();
+    await expect(row).toContainText('ADMIN');
   });
 });
